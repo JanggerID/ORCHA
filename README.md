@@ -37,3 +37,5 @@ for s in ci/scripts/check_*.py; do python3 "$s" --root . --mode brain; done
 ## Tata Kelola Merge
 - 1 target ID = 1 branch `role-xx/<ID>` = 1 PR.
 - PR spesialis (`01`/`03`/`04`/`05`) wajib menunggu `AUD-<GATE>-<NNN>.md` (`LOLOS`) dari `role-02/` **di-merge ke `main` lebih dulu**, lalu seluruh workflow `wf-*.yml` hijau pada `HEAD SHA`, dan ditutup dengan **PR Review Approve** oleh Founder (*Dismiss stale pull request approvals* aktif) sebelum menekan **Merge**.
+
+<!-- ci smoke test -->

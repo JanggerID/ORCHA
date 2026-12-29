@@ -98,6 +98,7 @@ class TestSyntaxScope(unittest.TestCase):
             (r / "generated").mkdir(); (r / "tests").mkdir()
             (r / "generated/api.ts").write_text("\n".join(f"export type A{i} = string;" for i in range(350)))
             (r / "tests/big.spec.ts").write_text("// TODO: ok in test\n" + "\n".join(f"const t{i} = {i};" for i in range(350)))
+            git(r, "add", "."); git(r, "commit", "-q", "-m", "add exempt baseline files")
             git(r, "checkout", "-qb", "role-03/T-001")
             (r / "src/api/bad.ts").write_text("export function f(){ try { return 1; } catch (e) {} }\n// FIXME fix\n")
             git(r, "add", "."); git(r, "commit", "-q", "-m", "bad code")
@@ -118,8 +119,10 @@ class TestSyntaxScope(unittest.TestCase):
             (r / "src/api/legal_terms.ts").write_text('export const TOS = "V1";\n')
             git(r, "add", "."); git(r, "commit", "-q", "-m", "add inv & legal")
 
-            labels = r / "labels.json"; labels.write_text(json.dumps([{"name": "retry:1"}]))
-            timeline = r / "tl.json"; timeline.write_text("[]")
+            meta_tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(meta_tmp.cleanup)
+            labels = pathlib.Path(meta_tmp.name) / "labels.json"; labels.write_text(json.dumps([{"name": "retry:1"}]))
+            timeline = pathlib.Path(meta_tmp.name) / "tl.json"; timeline.write_text("[]")
 
             # Case 1: 1-line typo on non-sensitive file passes WITHOUT INV-xxx
             git(r, "checkout", "-qb", "role-03/T-001", "main")

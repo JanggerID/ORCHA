@@ -55,7 +55,7 @@ def expected_gate_and_target(branch: str, pr_title: str) -> tuple[str | None, st
 def check_audit_from_main(
     root: pathlib.Path, audit_ref: str, branch: str, pr_title: str, sha: str, errors: list[str]
 ) -> None:
-    rc, listing = oc.run_git(root, "ls-tree", "--name-only", audit_ref, ".ai/audits")
+    rc, listing = oc.run_git(root, "ls-tree", "--name-only", audit_ref, ".ai/audits/")
     if rc != 0:
         errors.append(f"[#32] Direktori .ai/audits/ belum tersedia di {audit_ref}; merge PR role-02/ lebih dulu")
         return
