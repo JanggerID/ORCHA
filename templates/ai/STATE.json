@@ -1,0 +1,17 @@
+{
+  "ref_date": "2026-12-29",
+  "target": "FEAT-01",
+  "next": "ROLE-00A-BRIEF FEAT-01",
+  "docs": {
+    "PRD": { "version": "v0.0", "status": "DRAFT" },
+    "TECH_SPEC": { "version": "v0.0", "status": "DRAFT" },
+    "TASKS": { "version": "v0.0", "status": "DRAFT" },
+    "STACK_CONTRACT": { "version": "v0.0", "status": "DRAFT" }
+  },
+  "gates": {
+    "G1": { "verdict": "PENDING", "sha": "—", "aud": "—" },
+    "G1B": { "verdict": "PENDING", "sha": "—", "aud": "—" },
+    "G2": { "verdict": "PENDING", "sha": "—", "aud": "—" }
+  },
+  "open": []
+}

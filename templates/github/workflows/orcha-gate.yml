@@ -1,0 +1,73 @@
+name: ORCHA Quality Gate (v1.0.0)
+
+# Salin ke `.github/workflows/orcha-gate.yml` pada repositori proyek kerja aktif.
+# Jika JanggerID/ORCHA bersifat privat, pasang repository secret `ORCHA_TOKEN` (PAT read-only).
+# Sesuaikan `allowed_approvers` bila login GitHub Founder berbeda.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+jobs:
+  syntax-scope:
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    uses: JanggerID/ORCHA/.github/workflows/wf-syntax-scope.yml@v1.0.0
+    with:
+      orcha_ref: v1.0.0
+      mode: project
+      allowed_approvers: JanggerID
+    secrets:
+      ORCHA_TOKEN: ${{ secrets.ORCHA_TOKEN }}
+
+  trace-contract:
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+    uses: JanggerID/ORCHA/.github/workflows/wf-trace-contract.yml@v1.0.0
+    with:
+      orcha_ref: v1.0.0
+      mode: project
+    secrets:
+      ORCHA_TOKEN: ${{ secrets.ORCHA_TOKEN }}
+
+  security-quality:
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+    uses: JanggerID/ORCHA/.github/workflows/wf-security-quality.yml@v1.0.0
+    with:
+      orcha_ref: v1.0.0
+      mode: project
+      # Wajib diisi sesuai .ai/STACK_CONTRACT.md begitu direktori kode / stitch ada (fail-closed)
+      test_command: ''
+      audit_command: ''
+      sast_command: ''
+      visual_command: ''
+    secrets:
+      ORCHA_TOKEN: ${{ secrets.ORCHA_TOKEN }}
+
+  approval-gate:
+    needs: [syntax-scope, trace-contract, security-quality]
+    if: ${{ always() }}
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: write
+    uses: JanggerID/ORCHA/.github/workflows/wf-approval-gate.yml@v1.0.0
+    with:
+      orcha_ref: v1.0.0
+      mode: project
+      require_review_approval: true
+      allowed_approvers: JanggerID
+      excluded_check_names: 'approval-gate,approval-gate / approval-gate,orcha/approval-gate'
+    secrets:
+      ORCHA_TOKEN: ${{ secrets.ORCHA_TOKEN }}

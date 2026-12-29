@@ -1,0 +1,10 @@
+{
+  "ENUM-01": {
+    "name": "example_status",
+    "values": [
+      { "code": "DRAFT", "label_id": "Draf" },
+      { "code": "MENUNGGU", "label_id": "Menunggu Persetujuan" },
+      { "code": "SELESAI", "label_id": "Selesai" }
+    ]
+  }
+}

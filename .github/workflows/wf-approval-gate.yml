@@ -1,0 +1,137 @@
+name: "wf-approval-gate (#21, #25, #32, #33)"
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_call:
+    inputs:
+      orcha_ref:
+        required: false
+        type: string
+        default: v1.0.0
+      mode:
+        required: false
+        type: string
+        default: auto
+      base_ref:
+        required: false
+        type: string
+        default: ''
+      require_review_approval:
+        description: Wajibkan native PR Review Approve pada HEAD SHA (#32)
+        required: false
+        type: boolean
+        default: true
+      allowed_approvers:
+        description: Daftar login GitHub Founder dipisah koma (fail-closed)
+        required: false
+        type: string
+        default: ''
+      excluded_check_names:
+        description: Nama persis job approval-gate yang dikecualikan dipisah koma
+        required: false
+        type: string
+        default: 'approval-gate,approval-gate / approval-gate,orcha/approval-gate'
+    secrets:
+      ORCHA_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+  statuses: write
+
+concurrency:
+  group: wf-approval-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  approval-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout ORCHA scripts (caller repo)
+        if: ${{ github.repository != 'JanggerID/ORCHA' }}
+        uses: actions/checkout@v4
+        with:
+          repository: JanggerID/ORCHA
+          ref: ${{ inputs.orcha_ref || 'v1.0.0' }}
+          token: ${{ secrets.ORCHA_TOKEN || github.token }}
+          path: .orcha-ci
+          persist-credentials: false
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify AUD (origin/main), check-runs, reviews, & diagnosis label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref || github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref || github.base_ref || 'main' }}
+          BASE_REF_IN: ${{ inputs.base_ref }}
+          CHECK_MODE: ${{ inputs.mode || 'auto' }}
+          REQ_REVIEW: ${{ inputs.require_review_approval && 'true' || 'false' }}
+          ALLOWED_APPROVERS: ${{ inputs.allowed_approvers }}
+          EXCLUDED_CHECKS: ${{ inputs.excluded_check_names }}
+        run: |
+          if [ -d ".orcha-ci/ci/scripts" ]; then SCRIPT_DIR=".orcha-ci/ci/scripts"; else SCRIPT_DIR="ci/scripts"; fi
+          BASE_REF="${BASE_REF_IN:-origin/${BASE_BRANCH}}"
+          echo "[]" > /tmp/check_runs.json
+          echo "[]" > /tmp/pr_reviews.json
+          echo "[]" > /tmp/pr_labels.json
+          echo "[]" > /tmp/pr_timeline.json
+          if [ "$CHECK_MODE" = "project" ] && [ -n "$PR_NUM" ] && [ -n "$HEAD_SHA" ]; then
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs" | jq '[.[].check_runs // [] | .[]]' > /tmp/check_runs.json
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUM}/reviews" | jq 'add // []' > /tmp/pr_reviews.json
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/labels" | jq 'add // []' > /tmp/pr_labels.json
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/events" | jq 'add // []' > /tmp/pr_timeline.json
+          fi
+          ARGS=(
+            --root .
+            --mode "$CHECK_MODE"
+            --audit-ref "$BASE_REF"
+            --sha "$HEAD_SHA"
+            --pr-number "$PR_NUM"
+            --branch "$HEAD_BRANCH"
+            --pr-title "$PR_TITLE"
+            --check-runs-json /tmp/check_runs.json
+            --reviews-json /tmp/pr_reviews.json
+            --labels-json /tmp/pr_labels.json
+            --timeline-json /tmp/pr_timeline.json
+            --allowed-approvers "$ALLOWED_APPROVERS"
+            --excluded-checks "$EXCLUDED_CHECKS"
+          )
+          if [ "$REQ_REVIEW" = "true" ]; then ARGS+=(--require-review); fi
+          set +e
+          python3 "$SCRIPT_DIR/check_approval_gate.py" "${ARGS[@]}"
+          RC=$?
+          set -e
+          if [ "$CHECK_MODE" = "project" ] && [ -n "$HEAD_SHA" ]; then
+            STATE="failure"
+            DESC="Syarat AUD (origin/main), CI hijau, atau PR Review Approve belum terpenuhi"
+            if [ "$RC" -eq 0 ]; then
+              STATE="success"
+              DESC="Seluruh gerbang ORCHA v1.0.0 terpenuhi pada HEAD SHA"
+            fi
+            gh api "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
+              -f state="$STATE" \
+              -f context="orcha/approval-gate" \
+              -f description="$DESC" >/dev/null
+          fi
+          exit "$RC"

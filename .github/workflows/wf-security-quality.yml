@@ -1,0 +1,168 @@
+name: "wf-security-quality (#10, #13, #14, #16, #39b)"
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+  workflow_call:
+    inputs:
+      orcha_ref:
+        required: false
+        type: string
+        default: v1.0.0
+      mode:
+        required: false
+        type: string
+        default: auto
+      base_ref:
+        required: false
+        type: string
+        default: ''
+      test_command:
+        description: Perintah build/test + typecheck generated/ (#10, #11)
+        required: false
+        type: string
+        default: ''
+      audit_command:
+        description: Perintah audit dependensi CVE (#39b)
+        required: false
+        type: string
+        default: ''
+      sast_command:
+        description: Perintah SAST & secret scan (#39b)
+        required: false
+        type: string
+        default: ''
+      visual_command:
+        description: Perintah diff piksel screenshot khusus ROLE-05B (#16, reducedMotion)
+        required: false
+        type: string
+        default: ''
+    secrets:
+      ORCHA_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wf-security-quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Job 1: validator ORCHA murni (tanpa menjalankan kode proyek)
+  locale-secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout ORCHA scripts (caller repo)
+        if: ${{ github.repository != 'JanggerID/ORCHA' }}
+        uses: actions/checkout@v4
+        with:
+          repository: JanggerID/ORCHA
+          ref: ${{ inputs.orcha_ref || 'v1.0.0' }}
+          token: ${{ secrets.ORCHA_TOKEN || github.token }}
+          path: .orcha-ci
+          persist-credentials: false
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run check_security_locale
+        env:
+          BASE_REF: ${{ inputs.base_ref || format('origin/{0}', github.base_ref || 'main') }}
+          CHECK_MODE: ${{ inputs.mode || 'auto' }}
+        run: |
+          if [ -d ".orcha-ci/ci/scripts" ]; then SCRIPT_DIR=".orcha-ci/ci/scripts"; else SCRIPT_DIR="ci/scripts"; fi
+          python3 "$SCRIPT_DIR/check_security_locale.py" \
+            --root . \
+            --mode "$CHECK_MODE" \
+            --base-ref "$BASE_REF" \
+            --head-ref HEAD
+
+      - name: Run ORCHA validator unit tests (brain repo only)
+        if: ${{ github.repository == 'JanggerID/ORCHA' }}
+        run: |
+          python3 -m pip install --quiet "PyYAML==6.0.2"
+          python3 -m unittest discover -s ci/tests -p "test_*.py" -v
+
+  # Job 2: TERISOLASI — tanpa ORCHA_TOKEN & tanpa .orcha-ci saat menjalankan kode proyek
+  project-quality-isolated:
+    if: ${{ github.repository != 'JanggerID/ORCHA' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout target repository only (no ORCHA_TOKEN)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect project code & run test/audit/sast (fail-closed)
+        env:
+          TEST_CMD: ${{ inputs.test_command }}
+          AUDIT_CMD: ${{ inputs.audit_command }}
+          SAST_CMD: ${{ inputs.sast_command }}
+        run: |
+          HAS_CODE=0
+          for d in src app backend frontend server packages lib cmd db; do
+            if [ -d "$d" ] && [ -n "$(find "$d" -type f ! -name '.gitkeep' -print -quit)" ]; then
+              HAS_CODE=1
+              break
+            fi
+          done
+          if [ -n "$TEST_CMD" ]; then
+            echo "[RUN] test_command (#10): $TEST_CMD"
+            bash -lc "$TEST_CMD"
+          elif [ "$HAS_CODE" -eq 1 ]; then
+            echo "[FAIL] [#10] Direktori kode terdeteksi, tetapi test_command masih kosong (fail-closed)."
+            exit 1
+          else
+            echo "[SKIP] Belum ada kode produksi."
+          fi
+          if [ -n "$AUDIT_CMD" ]; then
+            echo "[RUN] audit_command (#39b): $AUDIT_CMD"
+            bash -lc "$AUDIT_CMD"
+          elif [ "$HAS_CODE" -eq 1 ]; then
+            echo "[FAIL] [#39b] Direktori kode terdeteksi, tetapi audit_command masih kosong (fail-closed)."
+            exit 1
+          fi
+          if [ -n "$SAST_CMD" ]; then
+            echo "[RUN] sast_command (#39b): $SAST_CMD"
+            bash -lc "$SAST_CMD"
+          elif [ "$HAS_CODE" -eq 1 ]; then
+            echo "[FAIL] [#39b] Direktori kode terdeteksi, tetapi sast_command masih kosong (fail-closed)."
+            exit 1
+          fi
+
+      - name: Run visual diff check (ROLE-05B only; ROLE-04B uses triad + build)
+        env:
+          VIS_CMD: ${{ inputs.visual_command }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: |
+          HAS_STITCH=0
+          if [ -d "design/stitch" ] && [ -n "$(find design/stitch -maxdepth 1 -type d -name 'SCR-*' -print -quit)" ]; then
+            HAS_STITCH=1
+          fi
+          LOW_BR=$(echo "$HEAD_BRANCH" | tr '[:upper:]' '[:lower:]')
+          IS_ROLE05=0
+          case "$LOW_BR" in role-05/*) IS_ROLE05=1 ;; esac
+          if [ "$IS_ROLE05" -eq 1 ] && [ "$HAS_STITCH" -eq 1 ]; then
+            if [ -n "$VIS_CMD" ]; then
+              echo "[RUN] visual_command (#16, reducedMotion): $VIS_CMD"
+              bash -lc "$VIS_CMD"
+            else
+              echo "[FAIL] [#16] PR role-05/ dengan design/stitch/SCR-* aktif, tetapi visual_command kosong (fail-closed)."
+              exit 1
+            fi
+          else
+            echo "[SKIP] Diff piksel screenshot hanya wajib pada PR role-05/ pasca design/stitch/SCR-* (ROLE-04B cukup triad + build)."
+          fi
